@@ -176,13 +176,13 @@ dependencies {
     coreLibraryDesugaring "com.android.tools:desugar_jdk_libs_nio:2.1.5"
 
     githubImplementation "io.github.deniscerri:ytdlnis_packages.bash:1.0.0"
-    githubImplementation "io.github.deniscerri:ytdlnis_packages.python:3.14.8"
+    githubImplementation "io.github.deniscerri:ytdlnis_packages.python:3.14.10"
     githubImplementation "io.github.deniscerri:ytdlnis_packages.ffmpeg:9.0.2"
     githubImplementation "io.github.deniscerri:ytdlnis_packages.aria2c:3.1.0"
     //githubImplementation "io.github.deniscerri:ytdlnis_packages.deno:2.7.7"
 
     fossImplementation "io.github.deniscerri:ytdlnis_packages.bash:1.0.0"
-    fossImplementation "io.github.deniscerri:ytdlnis_packages.python:3.14.8"
+    fossImplementation "io.github.deniscerri:ytdlnis_packages.python:3.14.10"
     fossImplementation "io.github.deniscerri:ytdlnis_packages.ffmpeg:9.0.2"
     fossImplementation "io.github.deniscerri:ytdlnis_packages.aria2c:3.1.0"
     //fossImplementation "io.github.deniscerri:ytdlnis_packages.deno:2.7.7"
@@ -261,7 +261,7 @@ dependencies {
     implementation 'com.google.accompanist:accompanist-webview:0.36.0'
     implementation 'androidx.compose.material3:material3-android:1.4.0'
     implementation "io.noties.markwon:core:4.6.2"
-    implementation("com.github.teamnewpipe:newpipeextractor:v0.26.5")
+    implementation("com.github.teamnewpipe:newpipeextractor:v0.27.1")
 
     implementation("commons-io:commons-io:2.5")
     implementation("org.apache.commons:commons-compress:1.12")

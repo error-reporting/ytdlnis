@@ -673,7 +673,6 @@
     <string name="lyrics_offset">偏移</string>
     <string name="lyrics_not_found">未找到歌词</string>
     <string name="lyrics_unsynced">歌词未同步，没有要调整的时间</string>
-    <string name="lyrics_source">来自 lrclib.net 的歌词</string>
     <string name="lyrics_no_preview">预览不可用，仍将在下载时添加歌词</string>
     <string name="lyrics_synced">已同步</string>
     <string name="lyrics_plain">纯文本</string>
@@ -751,4 +750,6 @@
     <string name="no_external_player">没有找到可播放此视频的应用</string>
     <string name="use_dearrow">DeArrow 标题</string>
     <string name="use_dearrow_summary">将标题党 YouTube 视频标题替换为来自 DeArrow 的社区确认的标题</string>
+    <string name="webview_pot_provider">NewPipe WebView POT 提供者</string>
+    <string name="webview_pot_provider_info">每当 yt-dlp 需要就自动生成来源证明令牌 (POT)，使用与 NewPipe 相同的基于 WebView 的生成器。</string>
 </resources>

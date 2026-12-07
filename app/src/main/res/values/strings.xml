@@ -532,6 +532,7 @@
     <string name="auth">Auth</string>
     <string name="app_icon">App icon</string>
     <string name="show_quick_download_share_menu">Show option to download immediately in the share menu</string>
+    <string name="show_quick_download_share_menu_summary">Adds an option to the share menu that downloads right away, skipping the download card</string>
     <string name="quick_download_title">Don\'t fetch data</string>
     <string name="sponsorblock_hook">Hook/greetings</string>
     <string name="packages">Packages</string>
@@ -731,11 +732,15 @@
     <string name="lyrics_offset">Offset</string>
     <string name="lyrics_not_found">No lyrics found</string>
     <string name="lyrics_unsynced">Lyrics are not synced, no timing to adjust</string>
-    <string name="lyrics_source">Lyrics from lrclib.net</string>
+    <string name="lyrics_from">Lyrics from %1$s</string>
     <string name="lyrics_no_preview">Preview unavailable, lyrics will still be added on download</string>
     <string name="lyrics_synced">Synced</string>
     <string name="lyrics_plain">Plain text</string>
-    <string name="embed_lyrics_summary">Fetch lyrics from lrclib.net and embed them in audio downloads</string>
+    <string name="embed_lyrics_summary">Fetch lyrics and embed them in audio downloads</string>
+    <string name="lyrics_provider">Preferred lyrics provider</string>
+    <string name="lyrics_level">Preferred lyrics level</string>
+    <string name="lyrics_word_synced">Word by word</string>
+    <string name="lyrics_line_synced">Line by line</string>
     <string name="save_lrc_file_summary">Save synced lyrics as a .lrc file next to audio downloads</string>
     <string name="crop_unsupported">Cropping is not available for this item</string>
     <string name="press_cancel">Press here to cancel</string>
@@ -766,4 +771,9 @@
     <string name="metadata_language">Language</string>
     <string name="metadata_purl">URL (purl)</string>
     <string name="metadata_synopsis">Synopsis</string>
+    <string name="metadata_tag_disabled">Won\'t be written</string>
+    <string name="metadata_disable_tag">Don\'t write this tag</string>
+    <string name="metadata_enable_tag">Write this tag</string>
+    <string name="use_downloaded_package">Use downloaded version</string>
+    <string name="use_downloaded_package_summary">By default the newer of the bundled and downloaded versions is used</string>
 </resources>

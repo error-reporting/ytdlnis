@@ -695,7 +695,6 @@
     <string name="lyrics_offset">Posun</string>
     <string name="lyrics_not_found">Nenašli sa žiadne texty piesní</string>
     <string name="lyrics_unsynced">Texty piesní nie sú synchronizované, nie je možné nastaviť časovanie</string>
-    <string name="lyrics_source">Texty piesní z lrclib.net</string>
     <string name="lyrics_no_preview">Náhľad nie je dostupný, texty piesní sa aj tak pridajú pri sťahovaní</string>
     <string name="lyrics_synced">Synchronizované</string>
     <string name="lyrics_plain">Obyčajný text</string>
@@ -779,4 +778,6 @@
     <string name="metadata_language">Jazyk</string>
     <string name="metadata_purl">URL (purl)</string>
     <string name="metadata_synopsis">Synopsa</string>
+    <string name="webview_pot_provider">Poskytovateľ POT pre NewPipe WebView</string>
+    <string name="webview_pot_provider_info">Automaticky generuje proof-of-origin tokeny (POT) vždy, keď ich yt-dlp potrebuje, pričom používa rovnaký generátor založený na WebView ako NewPipe.</string>
 </resources>

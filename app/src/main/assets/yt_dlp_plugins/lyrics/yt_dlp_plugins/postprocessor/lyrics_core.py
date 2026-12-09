@@ -2,11 +2,11 @@
 
 Standard library only, so the app can run it as a script without loading yt-dlp:
 
-  python lyrics_core.py [--cache YTDLP_CACHE_DIR] search PROVIDER QUERY [--video ID]
-  python lyrics_core.py [--cache DIR] load RESULT_JSON
-  python lyrics_core.py [--cache DIR] get PROVIDER ID
-  python lyrics_core.py [--cache DIR] find --track T [--artist A] [--album A] [--duration S]
-                                           [--video ID] [--prefer P] [--level L]
+  python lyrics_core.py search PROVIDER QUERY [--video ID]
+  python lyrics_core.py load RESULT_JSON
+  python lyrics_core.py get PROVIDER ID
+  python lyrics_core.py find (--title T | --track T) [--artist A] [--album A] [--duration S]
+                             [--video ID] [--order P1,P2,...] [--level L]
 
 It prints one JSON object, {"result": ...} or {"error": "..."}. Log lines go to stderr.
 
@@ -18,7 +18,6 @@ A lyrics result is a dict:
 import base64
 import http.client
 import json
-import os
 import re
 import sys
 import time
@@ -29,11 +28,10 @@ import xml.etree.ElementTree as ET
 import zlib
 
 LEVELS = ('plain', 'line', 'word')
-# order automatic matching tries them in, after the preferred one. lrc.red has an official api meant for apps,
-# youtube music is the exact match for a youtube video (and skipped for anything else), the unofficial ones come
-# later so most of the traffic doesn't land on them
-PROVIDERS = ('lrcred', 'youtube_music', 'kugou', 'lrclib', 'musixmatch', 'netease')
-DEFAULT_PROVIDER = PROVIDERS[0]
+# default order automatic matching tries them in, the app passes the user's own. lrc.red has an official api meant
+# for apps, youtube music is the exact match for a youtube video (and skipped for anything else), the unofficial ones
+# come later so most of the traffic doesn't land on them
+PROVIDERS = ('lrcred', 'youtube_music', 'kugou', 'lrclib', 'netease')
 DURATION_TOLERANCE = 5
 MAX_LOADS = 3
 LOAD_FOR_LEVEL = 8
@@ -418,116 +416,6 @@ def parse_yrc(text):
     return lines
 
 
-class Musixmatch(Provider):
-    """Unofficial Musixmatch app api. Asking for new tokens quickly gets the ip a captcha,
-    so the token is stored and only renewed when the api rejects it."""
-    name = 'musixmatch'
-    API = 'https://apic.musixmatch.com/ws/1.1'
-    APP_ID = 'mac-ios-v2.0'
-
-    class TokenError(OSError):
-        def __init__(self, hint):
-            super().__init__(f'Musixmatch: {hint}')
-            self.hint = hint
-
-    def __init__(self, http, token_store):
-        super().__init__(http)
-        self.load_token, self.store_token = token_store
-
-    def _body(self, res, method):
-        message = (res or {}).get('message') or {}
-        header = message.get('header') or {}
-        status = header.get('status_code')
-        if status == 200:
-            body = message.get('body')
-            return body if isinstance(body, dict) else None
-        if status == 404:
-            return None
-        if status == 401:
-            raise self.TokenError(header.get('hint'))
-        raise OSError(f'Musixmatch {method}: {status} {header.get("hint")}')
-
-    def _token(self, renew):
-        token = None if renew else self.load_token()
-        if token:
-            return token
-        body = self._body(self.http.json(f'{self.API}/token.get', {'app_id': self.APP_ID, 'format': 'json'}), 'token.get')
-        token = (body or {}).get('user_token') or ''
-        # an all zero token is what it hands out instead of a real one when it blocks the client
-        if not token.strip('0'):
-            raise OSError('Musixmatch token unavailable')
-        self.store_token(token)
-        return token
-
-    def _call(self, method, params):
-        renew = False
-        while True:
-            res = self.http.json(f'{self.API}/{method}', {
-                **params, 'app_id': self.APP_ID, 'format': 'json', 'usertoken': self._token(renew)})
-            try:
-                return self._body(res, method)
-            except self.TokenError as e:
-                if e.hint == 'captcha' or renew:
-                    raise OSError('Musixmatch is rate limiting this device, try again later')
-                renew = True
-
-    def _track(self, o):
-        t = o.get('track') or o
-        if t.get('instrumental') == 1:
-            return None
-        hint = 'word' if t.get('has_richsync') == 1 else 'line' if t.get('has_subtitles') == 1 \
-            else 'plain' if t.get('has_lyrics') == 1 else None
-        if not hint:
-            return None
-        return result(self.name, t.get('track_id'), t.get('track_name'), t.get('artist_name'), t.get('album_name'),
-                      t.get('track_length'), hint=hint)
-
-    def _tracks(self, params):
-        body = self._call('track.search', {**params, 'page_size': 10, 'page': 1, 's_track_rating': 'desc', 'f_has_lyrics': 1})
-        return [r for r in map(self._track, (body or {}).get('track_list') or []) if r]
-
-    def search(self, query):
-        # plain q ignores the text and returns popular tracks
-        return self._tracks({'q_track_artist': query})
-
-    def candidates(self, q):
-        return self._tracks({'q_track': q['track'], 'q_artist': q['artist']}) or super().candidates(q)
-
-    def get(self, id):
-        body = self._call('track.get', {'track_id': id})
-        r = body and self._track(body)
-        return self.load(r) if r else None
-
-    def load(self, r):
-        if loaded(r):
-            return r
-        hint = rank(r.get('hint'))
-        if hint >= 2:
-            body = self._call('track.richsync.get', {'track_id': r['id']})
-            synced = parse_richsync(((body or {}).get('richsync') or {}).get('richsync_body'))
-            if synced:
-                return with_lyrics(r, synced)
-        if hint >= 1:
-            body = self._call('track.subtitle.get', {'track_id': r['id'], 'subtitle_format': 'lrc'})
-            synced = parse_lrc(((body or {}).get('subtitle') or {}).get('subtitle_body'))
-            if synced:
-                return with_lyrics(r, synced)
-        body = self._call('track.lyrics.get', {'track_id': r['id']})
-        plain = ((body or {}).get('lyrics') or {}).get('lyrics_body') or ''
-        plain = '\n'.join(l for l in plain.splitlines() if not l.startswith('*******')).strip()
-        return with_lyrics(r, plain=plain) if plain else None
-
-
-def parse_richsync(body):
-    """`[{"ts": 10.23, "l": [{"c": "The", "o": 0.17}, ...], "x": "The club"}]`, seconds, word offsets from the line start."""
-    lines = []
-    for line in json.loads(body) if body else []:
-        start = float(line.get('ts') or 0)
-        words = [(round((start + float(w.get('o') or 0)) * 1000), w.get('c') or '') for w in line.get('l') or []]
-        lines.append(line_of(start * 1000, words) if words else {'t': int(start * 1000), 'text': line.get('x') or '', 'words': []})
-    return lines
-
-
 class KuGou(Provider):
     """Unofficial KuGou lyrics api, lyrics come as krc which are always word timed."""
     name = 'kugou'
@@ -664,36 +552,13 @@ def find_key(node, key):
 
 # ----- entry points -----
 
-def file_token_store(cache_dir):
-    """Reads and writes the token the way yt-dlp's cache does (`<cache dir>/lyrics/musixmatch_token.json`),
-    so the app's searches and the plugin inside yt-dlp share one token."""
-    path = os.path.join(cache_dir, 'lyrics', 'musixmatch_token.json') if cache_dir else None
-
-    def load():
-        try:
-            with open(path, encoding='utf-8') as f:
-                data = json.load(f)
-            return data.get('data') if isinstance(data, dict) else data
-        except (OSError, TypeError, ValueError):
-            return None
-
-    def store(token):
-        if path:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, 'w', encoding='utf-8') as f:
-                json.dump({'yt-dlp_version': 'lyrics_core', 'data': token}, f)
-
-    return load, store
-
-
 class Lyrics:
-    def __init__(self, http=None, token_store=None):
+    def __init__(self, http=None):
         http = http or Http()
         self.providers = {
             'lrclib': LrcLib(http),
             'lrcred': LrcRed(http),
             'netease': NetEase(http),
-            'musixmatch': Musixmatch(http, token_store or file_token_store(None)),
             'kugou': KuGou(http),
             'youtube_music': YoutubeMusic(http),
         }
@@ -727,16 +592,18 @@ class Lyrics:
 
     def get(self, provider, id):
         # blank provider is an id picked before there were providers, those are lrclib ids
-        return self.provider(provider or 'lrclib').get(id)
+        p = self.providers.get(provider or 'lrclib')
+        # an unknown provider has no lyrics for the id, the caller matches automatically instead
+        return p.get(id) if p else None
 
-    def find(self, track, artist='', album='', duration=0, video_id=None, prefer=DEFAULT_PROVIDER, wanted='line', log=None):
-        """Preferred provider first, then the others in PROVIDERS order.
+    def find(self, track, artist='', album='', duration=0, video_id=None, order=None, wanted='line', log=None):
+        """Tries the providers in `order` (default PROVIDERS), providers left out of it are not asked.
         Stops at the first match reaching `wanted`, otherwise returns the most detailed match found."""
         artist = clean_artist(artist)
         q = {'track': (track or '').strip(), 'artist': artist, 'album': album,
              'duration': int(duration or 0), 'video_id': video_id}
-        prefer = prefer if prefer in PROVIDERS else DEFAULT_PROVIDER
-        order = [prefer] + [p for p in PROVIDERS if p != prefer]
+        # unknown names are dropped, nothing usable left means the default order
+        order = [p for p in dict.fromkeys(order or ()) if p in self.providers] or list(PROVIDERS)
         best = None
         for name in order:
             if name == 'youtube_music' and not video_id:
@@ -763,7 +630,6 @@ class Lyrics:
 def main(argv):
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--cache', help="yt-dlp's cache dir, where the musixmatch token is kept")
     sub = parser.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('search')
     s.add_argument('provider')
@@ -775,12 +641,12 @@ def main(argv):
     g.add_argument('id')
     f = sub.add_parser('find')
     # --title is a video title, parsed for artist and track with --artist as the uploader. --track is exact metadata
-    for arg in ('--title', '--track', '--artist', '--album', '--video', '--prefer', '--level'):
+    for arg in ('--title', '--track', '--artist', '--album', '--video', '--order', '--level'):
         f.add_argument(arg, default='')
     f.add_argument('--duration', type=int, default=0)
     args = parser.parse_args(argv)
 
-    lyrics = Lyrics(token_store=file_token_store(args.cache))
+    lyrics = Lyrics()
     try:
         if args.cmd == 'search':
             out = lyrics.search(args.provider, args.query, args.video)
@@ -791,7 +657,7 @@ def main(argv):
         else:
             artist, track = parse_title(args.title, args.artist) if args.title else (clean_artist(args.artist), args.track)
             out = lyrics.find(track, artist, args.album, args.duration, args.video or None,
-                              args.prefer or DEFAULT_PROVIDER, args.level or 'line', log=lambda m: print(m, file=sys.stderr))
+                              args.order.split(',') if args.order else None, args.level or 'line', log=lambda m: print(m, file=sys.stderr))
             # what was searched for, so the app's search box can start from it
             print(json.dumps({'result': out, 'query': f'{artist} {track}'.strip()}))
             return

@@ -22,18 +22,20 @@ import java.io.IOException
 class LyricsUtil(private val context: Context) {
     private val prefs = PreferenceManager.getDefaultSharedPreferences(context)
 
-    val preferred get() = LyricsProvider.of(prefs.getString("lyrics_provider", LyricsProvider.LRCRED.key))
+    /** Every provider in the user's order, with whether it is switched on. */
+    val orderEntries get() = LyricsProvider.parseOrder(prefs.getString(ORDER_KEY, null))
+    /** Switched on providers in the order automatic matching tries them. */
+    val order get() = orderEntries.filter { it.enabled }.map { it.provider }
     val wantedLevel get() = LyricsLevel.of(prefs.getString("lyrics_level", null)) ?: LyricsLevel.LINE
 
-    /** Search tabs, preferred provider first. YouTube Music only has lyrics for youtube videos. */
-    fun providers(url: String) = (listOf(preferred) + LyricsProvider.entries).distinct()
-        .filter { it != LyricsProvider.YOUTUBE_MUSIC || videoId(url) != null }
+    /** Search tabs in the user's order. YouTube Music only has lyrics for youtube videos. */
+    fun providers(url: String) = order.filter { it != LyricsProvider.YOUTUBE_MUSIC || videoId(url) != null }
 
     private fun run(vararg args: String): JSONObject {
         RuntimeManager.assertInit()
         val script = File(FileUtil.getBundledYTDLPPluginsPath(context), "lyrics/yt_dlp_plugins/postprocessor/lyrics_core.py")
         val res = RuntimeManager.executeImpl(
-            listOf(RuntimeManager.pythonLocation.executable.absolutePath, script.absolutePath, "--cache", FileUtil.getCacheYTDLPPath(context)) + args
+            listOf(RuntimeManager.pythonLocation.executable.absolutePath, script.absolutePath) + args
         )
         val json = JSONObject(res.out.trim().lines().lastOrNull() ?: throw IOException(res.err))
         if (json.has("error")) throw IOException(json.getString("error"))
@@ -65,13 +67,15 @@ class LyricsUtil(private val context: Context) {
         //the item has the video title, the script works out artist and track from it with the author as uploader
         val args = mutableListOf("find", "--title", item.title, "--artist", item.author,
             "--duration", (item.duration.convertToTimestamp() / 1000).toString(),
-            "--prefer", preferred.key, "--level", wantedLevel.key)
+            "--order", order.joinToString(",") { it.key }, "--level", wantedLevel.key)
         videoId(item.url)?.let { args += listOf("--video", it) }
         val json = run(*args.toTypedArray())
         return Match(lyricsOf(json), json.optString("query"))
     }
 
     companion object {
+        const val ORDER_KEY = "lyrics_providers"
+
         fun videoId(url: String) = url.takeIf { it.isYoutubeURL() }?.getIDFromYoutubeURL()
     }
 }

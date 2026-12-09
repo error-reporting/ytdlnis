@@ -127,8 +127,8 @@
 
         <Preference
             app:icon="@drawable/ic_lyrics"
-            app:key="lyrics_providers"
-            app:title="@string/lyrics_providers" />
+            app:key="lyrics_provider"
+            app:title="@string/lyrics_provider" />
 
         <ListPreference
             android:defaultValue="line"

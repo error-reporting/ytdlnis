@@ -40,7 +40,7 @@ object ProcessingSettingsModule : SettingModule {
                     true
                 }
             }
-            "lyrics_providers" -> {
+            "lyrics_provider" -> {
                 fun summary(order: List<LyricsProvider.Entry>) = order.filter { it.enabled }.joinToString(", ") { it.provider.label }
                 pref.summary = summary(LyricsUtil(context).orderEntries)
                 pref.setOnPreferenceClickListener {
@@ -60,8 +60,8 @@ object ProcessingSettingsModule : SettingModule {
                     }
 
                     MaterialAlertDialogBuilder(host.getHostContext())
-                        .setTitle(R.string.lyrics_providers)
-                        .setMessage(R.string.lyrics_providers_summary)
+                        .setTitle(R.string.lyrics_provider)
+                        .setMessage(R.string.lyrics_provider_summary)
                         .setView(view)
                         .setPositiveButton(R.string.ok) { _, _ ->
                             prefs.edit { putString(LyricsUtil.ORDER_KEY, LyricsProvider.orderString(adapter.items)) }

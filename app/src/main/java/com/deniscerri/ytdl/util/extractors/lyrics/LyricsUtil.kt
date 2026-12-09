@@ -74,7 +74,7 @@ class LyricsUtil(private val context: Context) {
     }
 
     companion object {
-        const val ORDER_KEY = "lyrics_providers"
+        const val ORDER_KEY = "lyrics_provider"
 
         fun videoId(url: String) = url.takeIf { it.isYoutubeURL() }?.getIDFromYoutubeURL()
     }

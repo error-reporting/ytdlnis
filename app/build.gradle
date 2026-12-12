@@ -181,9 +181,8 @@ dependencies {
     githubImplementation "io.github.deniscerri:ytdlnis_packages.aria2c:3.1.0"
     //githubImplementation "io.github.deniscerri:ytdlnis_packages.deno:2.7.7"
 
-    fdroidImplementation "io.github.deniscerri:ytdlnis_packages.bash:1.0.0"
     fdroidImplementation "io.github.deniscerri:ytdlnis_packages.python:3.14.10"
-    fdroidImplementation "io.github.deniscerri:ytdlnis_packages.ffmpeg:9.0.2"
+    fdroidImplementation "io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1"
     fdroidImplementation "io.github.deniscerri:ytdlnis_packages.aria2c:3.1.0"
     //fdroidImplementation "io.github.deniscerri:ytdlnis_packages.deno:2.7.7"
 

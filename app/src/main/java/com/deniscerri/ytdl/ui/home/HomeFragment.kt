@@ -1,5 +1,11 @@
 package com.deniscerri.ytdl.ui.home
 
+import com.deniscerri.ytdl.util.extractors.gallerydl.GalleryDlUtil.Companion.isSearchPost
+import androidx.recyclerview.widget.StaggeredGridLayoutManager
+import com.deniscerri.ytdl.database.enums.Engine
+import androidx.core.content.edit
+import com.deniscerri.ytdl.ui.more.settings.updating.setUpOptions
+import com.google.android.material.button.MaterialButtonToggleGroup
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipboardManager
@@ -49,6 +55,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -63,6 +70,7 @@ import com.deniscerri.ytdl.database.viewmodel.DownloadViewModel
 import com.deniscerri.ytdl.database.viewmodel.HistoryViewModel
 import com.deniscerri.ytdl.database.viewmodel.ResultViewModel
 import com.deniscerri.ytdl.ui.adapter.HomeAdapter
+import com.deniscerri.ytdl.ui.adapter.LoadMoreAdapter
 import com.deniscerri.ytdl.ui.adapter.SearchSuggestionsAdapter
 import com.deniscerri.ytdl.ui.more.cookies.WebViewActivity
 import com.deniscerri.ytdl.util.DragSelectTouchListener
@@ -134,6 +142,7 @@ class HomeFragment : Fragment(), HomeAdapter.OnItemClickListener, SearchSuggesti
     private var searchBar: SearchBar? = null
     private var searchView: SearchView? = null
     private var providersChipGroup: ChipGroup? = null
+    private var searchEngine = Engine.ytdlp
     private var chipGroupDivider: View? = null
     private var queriesChipGroup: ChipGroup? = null
     private var recyclerView: RecyclerView? = null
@@ -201,8 +210,9 @@ class HomeFragment : Fragment(), HomeAdapter.OnItemClickListener, SearchSuggesti
                 requireActivity()
             )
         recyclerView = view.findViewById(R.id.recyclerViewHome)
-        recyclerView?.layoutManager = GridLayoutManager(context, resources.getInteger(R.integer.grid_size))
-        recyclerView?.adapter = homeAdapter
+        setResultsLayout(staggered = false)
+        val loadMoreAdapter = LoadMoreAdapter { resultViewModel.loadMore() }
+        recyclerView?.adapter = ConcatAdapter(homeAdapter, loadMoreAdapter)
         recyclerView?.let { DragSelectTouchListener.attach(it) }
         recyclerView?.enableFastScroll()
 
@@ -269,7 +279,12 @@ class HomeFragment : Fragment(), HomeAdapter.OnItemClickListener, SearchSuggesti
         lifecycleScope.launch {
             resultViewModel.firstResult.collectLatest {
                 firstResult = it
+                setResultsLayout(staggered = it?.isSearchPost() == true)
             }
+        }
+
+        lifecycleScope.launch {
+            resultViewModel.canLoadMore.collectLatest { loadMoreAdapter.isVisible = it }
         }
 
         lifecycleScope.launch {
@@ -507,39 +522,18 @@ class HomeFragment : Fragment(), HomeAdapter.OnItemClickListener, SearchSuggesti
         val isRightToLeft = resources.getBoolean(R.bool.is_right_to_left)
 
         providersChipGroup = searchView!!.findViewById(R.id.providers)
-        val providers = resources.getStringArray(R.array.search_engines)
-        val providersValues = resources.getStringArray(R.array.search_engines_values).toMutableList()
-
-        for(i in providersValues.indices){
-            val provider = providers[i]
-            val providerValue = providersValues[i]
-            val tmp = layoutinflater!!.inflate(R.layout.filter_chip, providersChipGroup, false) as Chip
-            tmp.text = provider
-            tmp.id = i
-            tmp.tag = providersValues[i]
-
-            tmp.setOnClickListener {
-                val editor = sharedPreferences?.edit()
-                editor?.putString("search_engine", providerValue)
-                editor?.apply()
-
-            }
-
-            providersChipGroup?.addView(tmp)
-        }
+        val engineToggle = searchView!!.findViewById<MaterialButtonToggleGroup>(R.id.search_engine_toggle)
 
         chipGroupDivider = requireView().findViewById(R.id.chipGroupDivider)
 
         searchView!!.addTransitionListener { _, _, newState ->
             if (newState == SearchView.TransitionState.SHOWN) {
-                val currentProvider = sharedPreferences?.getString("search_engine", "ytsearch")
-                providersChipGroup?.children?.forEach {
-                    val tmp = providersChipGroup?.findViewById<Chip>(it.id)
-                    if (tmp?.tag?.equals(currentProvider) == true) {
-                        tmp.isChecked = true
-                        return@forEach
-                    }
+                searchEngine = Engine.preferred(sharedPreferences!!)
+                engineToggle.setUpOptions(Engine.entries.map { it.name to getString(it.label) }, { searchEngine.name }) {
+                    searchEngine = Engine.valueOf(it)
+                    showSearchProviders()
                 }
+                showSearchProviders()
 
                 if (Patterns.WEB_URL.matcher(searchBar!!.text.toString()).matches() && searchBar!!.text.isNotBlank()){
                     providersChipGroup?.visibility = GONE
@@ -756,6 +750,32 @@ class HomeFragment : Fragment(), HomeAdapter.OnItemClickListener, SearchSuggesti
 
     }
 
+    private fun showSearchProviders() {
+        val gallery = searchEngine == Engine.gallerydl
+        val names = resources.getStringArray(if (gallery) R.array.gallery_search_engines else R.array.search_engines)
+        val values = resources.getStringArray(if (gallery) R.array.gallery_search_engines_values else R.array.search_engines_values)
+        val key = if (gallery) "gallery_search_engine" else "search_engine"
+        val current = sharedPreferences!!.getString(key, values.first())
+        providersChipGroup!!.removeAllViews()
+        values.forEachIndexed { i, value ->
+            val chip = layoutinflater!!.inflate(R.layout.filter_chip, providersChipGroup, false) as Chip
+            chip.text = names[i]
+            chip.id = i
+            chip.tag = value
+            chip.isChecked = value == current
+            chip.setOnClickListener { sharedPreferences!!.edit { putString(key, value) } }
+            providersChipGroup!!.addView(chip)
+        }
+    }
+
+    private fun setResultsLayout(staggered: Boolean) {
+        val rv = recyclerView ?: return
+        if (if (staggered) rv.layoutManager is StaggeredGridLayoutManager else rv.layoutManager is GridLayoutManager) return
+        val columns = resources.getInteger(R.integer.grid_size)
+        rv.layoutManager = if (staggered) StaggeredGridLayoutManager(columns * HomeAdapter.TILES_PER_CARD, StaggeredGridLayoutManager.VERTICAL)
+            else GridLayoutManager(context, columns)
+    }
+
     private fun initSearch(searchView: SearchView){
 
         queryList = mutableListOf()
@@ -792,7 +812,7 @@ class HomeFragment : Fragment(), HomeAdapter.OnItemClickListener, SearchSuggesti
             if(sharedPreferences!!.getBoolean("quick_download", false) || sharedPreferences!!.getString("preferred_download_type", "video") == "command"){
                 if (queryList.size == 1 && Patterns.WEB_URL.matcher(queryList.first()).matches()){
                     if (sharedPreferences!!.getBoolean("download_card", true)) {
-                        val result = downloadViewModel.createEmptyResultItem(queryList.first())
+                        val result = downloadViewModel.createEmptyResultItem(queryList.first(), searchEngine)
                         withContext(Dispatchers.Main){
                             showSingleDownloadSheet(
                                 resultItem = result,
@@ -800,8 +820,7 @@ class HomeFragment : Fragment(), HomeAdapter.OnItemClickListener, SearchSuggesti
                             )
                         }
                     } else {
-                        // without a card nobody can switch engines, so pick the one with an extractor for the link
-                        val result = downloadViewModel.createUnfetchedResultItem(queryList.first())
+                        val result = downloadViewModel.createEmptyResultItem(queryList.first(), searchEngine)
                         val downloadItem = downloadViewModel.createDownloadItemFromResult(
                             result = result,
                             givenType = DownloadType.valueOf(sharedPreferences!!.getString("preferred_download_type", "video")!!)
@@ -810,10 +829,10 @@ class HomeFragment : Fragment(), HomeAdapter.OnItemClickListener, SearchSuggesti
                     }
 
                 }else{
-                    resultViewModel.parseQueries(queryList){}
+                    resultViewModel.parseQueries(queryList, searchEngine){}
                 }
             }else{
-                resultViewModel.parseQueries(queryList){}
+                resultViewModel.parseQueries(queryList, searchEngine){}
             }
         }
     }
@@ -952,7 +971,7 @@ class HomeFragment : Fragment(), HomeAdapter.OnItemClickListener, SearchSuggesti
                         disableUpdateData = true
                     )
                 }
-            } else {
+            } else withContext(Dispatchers.IO) {
                 val downloadItem = downloadViewModel.createDownloadItemFromResult(
                     result = downloadViewModel.createEmptyResultItem(url),
                     givenType = type

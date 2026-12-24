@@ -1,5 +1,6 @@
 package com.deniscerri.ytdl.util.extractors.gallerydl
 
+import com.deniscerri.ytdl.database.repository.ResultRepository
 import android.content.Context
 import androidx.preference.PreferenceManager
 import com.deniscerri.ytdl.core.RuntimeManager
@@ -19,6 +20,7 @@ import com.deniscerri.ytdl.util.FileUtil
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.URLEncoder
 
 class GalleryDlUtil(private val context: Context) {
     private val prefs = PreferenceManager.getDefaultSharedPreferences(context)
@@ -32,7 +34,19 @@ class GalleryDlUtil(private val context: Context) {
      * [firstFile] > 1 fetches the next page of a gallery's files for the preview grid.
      * [onLog] gets gallery-dl's log lines (e.g. the requests it makes) while it runs.
      */
-    suspend fun getResults(url: String, firstFile: Int = 1, onLog: ((String) -> Unit)? = null): List<ResultItem> {
+    suspend fun getResults(url: String, firstFile: Int = 1, onLog: ((String) -> Unit)? = null): List<ResultItem> =
+        fetch(url, firstFile, onLog)?.let { parseResults(url, it, firstFile) } ?: emptyList()
+
+    /** Searches [engine]'s site (a gallery_search_engine value) for [query], one result per post, from the one holding [firstFile]. */
+    suspend fun search(engine: String?, query: String, firstFile: Int = 1, onLog: ((String) -> Unit)? = null): List<ResultItem> {
+        val site = searchSite(engine)
+        val safe = prefs.getBoolean("gallery_safe_search", true)
+        val url = site.url(query, safe)
+        return fetch(url, firstFile, onLog)?.let { parsePosts(url, it, site, safe) } ?: emptyList()
+    }
+
+    /** gallery-dl's -j messages for [url]'s files from [firstFile] on, null when it printed none. */
+    private suspend fun fetch(url: String, firstFile: Int, onLog: ((String) -> Unit)?): JSONArray? {
         val request = YTDLRequest(url)
             .addOption("-j")
             .addOption("--range", "$firstFile-${firstFile + PREVIEW_LIMIT}")
@@ -41,12 +55,13 @@ class GalleryDlUtil(private val context: Context) {
         commandTemplateDao.getAllTemplatesAsDataFetchingExtraCommands(Engine.gallerydl).matchingUrl(url).forEach {
             request.addCommands(splitArgs(it.content))
         }
-        val out = RuntimeManager.runKillable { processId ->
-            RuntimeManager.executeGalleryDl(request, processId, onErrLine = onLog)
-        }.out
-        val start = out.indexOf('[')
-        if (start < 0) return emptyList()
-        return parseResults(url, JSONArray(out.substring(start)), firstFile)
+        val out = StringBuilder()
+        RuntimeManager.runKillable { processId ->
+            RuntimeManager.executeGalleryDl(request, processId, onErrLine = onLog) { _, _, line -> out.append(line).append('\n') }
+        }
+        val start = out.indexOf("[")
+        if (start < 0) return null
+        return JSONArray(out.substring(start))
     }
 
     suspend fun getFiles(url: String, firstFile: Int = 1): GalleryDlData? =
@@ -58,14 +73,6 @@ class GalleryDlUtil(private val context: Context) {
         fileTypes = prefs.getStringSet("gallery_file_types", emptySet())!!.toList(),
         writeMetadata = prefs.getBoolean("gallery_write_metadata", false)
     )
-
-    fun switchToGalleryDl(item: DownloadItem) {
-        item.engine = Engine.gallerydl
-        item.type = DownloadType.gallery
-        item.engineOptions = defaultOptions()
-        item.downloadPath = prefs.getString("gallery_path", FileUtil.getDefaultGalleryPath())!!
-        item.extraCommands = commandTemplateDao.getAllTemplatesAsExtraCommandsForGallery().matchingUrl(item.url).joinToString(" ") { it.content }
-    }
 
     fun buildRequest(item: DownloadItem): YTDLRequest {
         // like yt-dlp, files land in the item's cache folder first and the worker moves them to the download path
@@ -110,10 +117,18 @@ class GalleryDlUtil(private val context: Context) {
     }
 
     private fun addNetworkOptions(request: YTDLRequest) {
-        if (prefs.getBoolean("use_cookies", false)) FileUtil.getCookieFile(context) { request.addOption("--cookies", it) }
+        if (prefs.getBoolean("use_cookies", false)) {
+            FileUtil.getCookieFile(context) { request.addOption("--cookies", it) }
+            if (prefs.getBoolean("use_header", false)) {
+                prefs.getString("useragent_header", "")?.takeIf { it.isNotBlank() }?.let { request.addOption("--user-agent", it) }
+            }
+        }
         prefs.getString("proxy", "")?.takeIf { it.isNotBlank() }?.let { request.addOption("--proxy", it) }
+        if (prefs.getBoolean("force_ipv4", false)) request.addOption("-4")
         prefs.getString("limit_rate", "")?.takeIf { it.isNotBlank() }?.let { request.addOption("-r", it) }
         prefs.getString("retries", "")?.takeIf { it.isNotBlank() }?.let { request.addOption("-R", it) }
+        prefs.getString("socket_timeout", "")?.takeIf { it.isNotBlank() }?.let { request.addOption("--http-timeout", it) }
+        if (prefs.getBoolean("no_check_certificates", false)) request.addOption("--no-check-certificate")
     }
 
     companion object {
@@ -124,6 +139,85 @@ class GalleryDlUtil(private val context: Context) {
         private const val MSG_DIRECTORY = 2
         private const val MSG_URL = 3
         private const val MSG_QUEUE = 6
+
+        /**
+         * [postUrl] gives a post's own page from its metadata, so the result downloads all its files; null links its first file.
+         * [cover] gives a picture for a post without images, e.g. a video.
+         * [safeSuffix] on the link or [isMature] on a file's metadata keeps mature posts out of a safe search.
+         */
+        class SearchSite(
+            private val template: String,
+            private val safeSuffix: String = "",
+            val isMature: (JSONObject) -> Boolean = { false },
+            val cover: (JSONObject) -> String? = { null },
+            val postUrl: (JSONObject) -> String? = { null }
+        ) {
+            fun url(query: String, safe: Boolean) =
+                template.format(URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")) + if (safe) safeSuffix else ""
+        }
+
+        private fun JSONObject.text(key: String) = optString(key).takeIf { it.isNotBlank() && it != "null" }
+
+        private val SEARCH_SITES = linkedMapOf(
+            // logged out searches hide the pin ids
+            "pinterest" to SearchSite("https://www.pinterest.com/search/pins/?q=%s",
+                cover = { it.optJSONObject("images")?.optJSONObject("474x")?.text("url") }),
+            "tumblr" to SearchSite("https://www.tumblr.com/search/%s") { it.text("post_url") },
+            "deviantart" to SearchSite("https://www.deviantart.com/search?q=%s", isMature = { it.optBoolean("is_mature") }) { it.text("url") },
+            // what the site shows by default; gallery-dl's api key brings its account's looser settings
+            "wallhaven" to SearchSite("https://wallhaven.cc/search?q=%s", safeSuffix = "&purity=100&categories=110") { kw -> kw.text("id")?.let { "https://wallhaven.cc/w/$it" } },
+            "flickr" to SearchSite("https://www.flickr.com/search/?text=%s") { kw ->
+                val owner = kw.optJSONObject("owner")?.text("nsid")
+                kw.text("id")?.takeIf { owner != null }?.let { "https://www.flickr.com/photos/$owner/$it" }
+            },
+            "artstation" to SearchSite("https://www.artstation.com/search?query=%s", isMature = { it.optBoolean("hide_as_adult") }) { it.text("permalink") },
+            "tenor" to SearchSite("https://tenor.com/search/%s") { it.text("itemurl") },
+            "safebooru" to SearchSite("https://safebooru.org/index.php?page=post&s=list&tags=%s", safeSuffix = "%20rating:safe") { kw ->
+                kw.text("id")?.let { "https://safebooru.org/index.php?page=post&s=view&id=$it" }
+            }
+        )
+
+        /** A post of a search, which [parsePosts] links to the search page; a collection's children have its title instead. */
+        fun ResultItem.isSearchPost() = engine == Engine.gallerydl && playlistTitle == ResultRepository.YTDLNIS_SEARCH && !playlistURL.isNullOrBlank()
+
+        /** By gallery_search_engine value; an unknown one falls back to the first site. */
+        fun searchSite(engine: String?) = SEARCH_SITES[engine] ?: SEARCH_SITES.values.first()
+
+        /**
+         * One result per post of a search, as gallery-dl starts each post (or each image of one, e.g. artstation) with a directory message.
+         * A [safe] search drops a post with any mature file, as its download would take them all.
+         * Without any post (e.g. the search failed) the messages are read as one gallery, which reports the errors.
+         */
+        fun parsePosts(searchUrl: String, messages: JSONArray, site: SearchSite, safe: Boolean): List<ResultItem> {
+            val posts = linkedMapOf<String, MutableList<JSONArray>>()
+            var directory: JSONArray? = null
+            var post = mutableListOf<JSONArray>()
+            var files = 0
+            for (i in 0 until messages.length()) {
+                val m = messages.optJSONArray(i) ?: continue
+                if (m.optInt(0) == MSG_DIRECTORY) directory = m
+                if (m.optInt(0) != MSG_URL) continue
+                if (directory != null) {
+                    // a "ytdl:" stream needs youtube-dl inside gallery-dl, which is not bundled; the plain link falls back to yt-dlp
+                    post = posts.getOrPut(site.postUrl(metadata(m)) ?: m.optString(1).removePrefix("ytdl:")) { mutableListOf() }
+                    post.add(directory)
+                    directory = null
+                }
+                post.add(m)
+                files++
+            }
+            if (posts.isEmpty()) return parseResults(searchUrl, messages)
+            // the next page starts with this one's last file: a post it starts is left to that page, any other goes on there
+            val cutPost = post.takeIf { files > PREVIEW_LIMIT }
+            if (cutPost?.size == 2) posts.values.remove(cutPost)
+            return posts.filterValues { post -> !safe || post.none { site.isMature(metadata(it)) } }.flatMap { (url, post) ->
+                parseResults(url, JSONArray(post), cut = post === cutPost).map {
+                    it.copy(playlistURL = searchUrl, thumb = it.thumb.ifBlank { site.cover(metadata(post.last())).orEmpty() })
+                }
+            }
+        }
+
+        private fun metadata(message: JSONArray) = message.optJSONObject(message.length() - 1) ?: JSONObject()
 
         fun filterExpression(types: List<String>): String? {
             if (types.isEmpty() || types.containsAll(GalleryDlOptions.FILE_TYPES)) return null
@@ -175,7 +269,7 @@ class GalleryDlUtil(private val context: Context) {
         fun safeName(s: String) = s.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").trim().take(120)
 
         /** Pure parsing of gallery-dl -j output, kept separate so it can be unit tested. */
-        fun parseResults(inputUrl: String, messages: JSONArray, firstNum: Int = 1): List<ResultItem> {
+        fun parseResults(inputUrl: String, messages: JSONArray, firstNum: Int = 1, cut: Boolean = false): List<ResultItem> {
             val files = mutableListOf<GalleryFile>()
             var meta: JSONObject? = null
             val children = mutableListOf<ResultItem>()
@@ -183,7 +277,7 @@ class GalleryDlUtil(private val context: Context) {
 
             for (i in 0 until messages.length()) {
                 val m = messages.optJSONArray(i) ?: continue
-                val kw = m.optJSONObject(m.length() - 1) ?: JSONObject()
+                val kw = metadata(m)
                 when (m.optInt(0)) {
                     MSG_DIRECTORY -> if (meta == null) meta = kw
                     MSG_URL -> {
@@ -206,7 +300,7 @@ class GalleryDlUtil(private val context: Context) {
             val results = mutableListOf<ResultItem>()
             if (files.isNotEmpty()) {
                 val m = meta ?: JSONObject()
-                val truncated = files.size > PREVIEW_LIMIT
+                val truncated = cut || files.size > PREVIEW_LIMIT
                 val data = GalleryDlData(m.optString("category"), m.optString("subcategory"), files.take(PREVIEW_LIMIT), truncated)
                 results.add(resultItem(inputUrl, m, data))
             }
@@ -234,7 +328,7 @@ class GalleryDlUtil(private val context: Context) {
         )
 
         private fun title(kw: JSONObject): String {
-            val text = listOf("title", "description", "content", "caption", "filename")
+            val text = listOf("title", "description", "content", "caption", "auto_alt_text", "filename")
                 .map { kw.optString(it).trim() }
                 .firstOrNull { it.isNotBlank() && it != "null" }
             return text?.lineSequence()?.first()?.take(120)
